@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.venv/
+.test-deps/
+wheels/
+
+.DS_Store
+__MACOSX/
+*.mov
+*.mp4
