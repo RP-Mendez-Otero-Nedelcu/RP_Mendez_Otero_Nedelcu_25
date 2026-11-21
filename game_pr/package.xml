@@ -1,0 +1,13 @@
+<?xml version="1.0"?>
+<package format="2">
+  <name>game_pr</name>
+  <version>0.1.0</version>
+  <description>ROS1 nodes of the Food Court game: user info, keyboard control, game and result.</description>
+  <maintainer email="mendezlopez2006@gmail.com">Game Team</maintainer>
+  <license>MIT</license>
+
+  <buildtool_depend>catkin</buildtool_depend>
+  <depend>rospy</depend>
+  <depend>std_msgs</depend>
+  <depend>game_msgs</depend>
+</package>
