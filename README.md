@@ -40,7 +40,9 @@ roslaunch robot_info robot_info.launch
 Type a full name, username and age in **Food Court - Player Profile**. When the
 greeting appears, focus **Food Court - Keyboard Controls** and press Enter to
 start. Use the arrow keys to move, Space to dash, P to pause, R to restart and Q
-to finish the run. The launch terminal shows the raw result and the percentage.
+to finish the run. Keys pressed in the game window are ignored, so every command
+travels through `/keyboard_control`. The launch terminal shows the raw result
+and the percentage.
 Press Ctrl+C in the launch terminal to stop the session.
 
 For a manual run, source Noetic and `~/foodcourt_ros1_ws/devel/setup.bash` in

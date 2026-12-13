@@ -97,12 +97,8 @@ FOOD_KINDS = ("burger", "pizza", "golden_burger", "tomato", "lettuce",
 # Movement commands (same strings as control_node) and their unit vectors.
 DIRECTIONS = MappingProxyType({"UP": (0, -1), "DOWN": (0, 1),
                                "LEFT": (-1, 0), "RIGHT": (1, 0)})
-# Keys pressed directly in the Pygame window are translated to the same commands.
-PYGAME_COMMANDS = MappingProxyType({
-    pygame.K_UP: "UP", pygame.K_DOWN: "DOWN", pygame.K_LEFT: "LEFT",
-    pygame.K_RIGHT: "RIGHT", pygame.K_SPACE: "SPACE", pygame.K_p: "PAUSE",
-    pygame.K_r: "RESTART", pygame.K_RETURN: "ENTER", pygame.K_KP_ENTER: "ENTER",
-    pygame.K_q: "QUIT", pygame.K_ESCAPE: "QUIT"})
+# Keys pressed in the Pygame window are ignored on purpose: every game command
+# must arrive from control_node through /keyboard_control.
 
 
 def kg(grams):
@@ -493,7 +489,6 @@ class GameNode:
         self.resume_state = 'playing'
         self.reason = ''
         self.session_best = 70000
-        self.held = []               # arrow keys held in the Pygame window
         self.ros_direction = None    # last direction received from /keyboard_control
         self.ros_move_left = 0.0     # remaining seconds of that movement impulse
 
@@ -569,29 +564,18 @@ class GameNode:
     def window_events(self):
         """Read the Pygame window events (this also pumps the OS event queue).
 
-        Returns the commands typed in the window, using control_node's names.
+        Only closing the window counts (as QUIT). Keys pressed in the window are
+        ignored: the player must use the control_node terminal, so every game
+        command travels through /keyboard_control.
         """
         commands = []
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
                 commands.append('QUIT')
-            elif event.type == getattr(pygame, 'WINDOWFOCUSLOST', -1):
-                # Unlike game.py we do NOT auto-pause here: the control_node
-                # terminal normally has the keyboard focus while playing.
-                self.held.clear()
-            elif event.type == pygame.KEYUP:
-                command = PYGAME_COMMANDS.get(event.key)
-                if command in self.held:
-                    self.held.remove(command)
             elif event.type == pygame.KEYDOWN:
-                command = PYGAME_COMMANDS.get(event.key)
-                if self.state == 'welcome':
-                    commands.append(command or 'ENTER')  # "press any key" to start
-                elif command in DIRECTIONS:
-                    if self.state == 'playing' and command not in self.held:
-                        self.held.append(command)
-                elif command is not None:
-                    commands.append(command)
+                rospy.logwarn_throttle(
+                    5, "Key pressed in the game window ignored: use the control_node "
+                       "terminal (Food Court - Keyboard Controls) to play.")
         return commands
 
     def font(self, size):
@@ -718,15 +702,14 @@ class GameNode:
                                    self.fx_rng.uniform(-90, 90)))
 
     def stop_movement(self):
-        self.held.clear()
         self.ros_direction = None
         self.ros_move_left = 0.0
 
     def active_direction(self):
-        """The ROS impulse wins while it lasts; otherwise use keys held in the window."""
+        """Direction of the current /keyboard_control impulse, or None when it has run out."""
         if self.ros_move_left > 0 and self.ros_direction:
             return self.ros_direction
-        return self.held[-1] if self.held else None
+        return None
 
     def lose_life(self, reason):
         self.lives -= 1
@@ -943,7 +926,7 @@ class GameNode:
                 self.wave_in = self.rng.uniform(11, 17)
 
     def handle_game_command(self, command):
-        """Apply one /keyboard_control command (or window key) during the game phase."""
+        """Apply one /keyboard_control command during the game phase."""
         if command == 'QUIT':
             rospy.loginfo("QUIT received: ending the run.")
             self.finish("quit")
