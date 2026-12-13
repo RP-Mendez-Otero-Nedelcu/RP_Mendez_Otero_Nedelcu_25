@@ -13,6 +13,7 @@ import math
 import os
 import random
 import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
@@ -22,6 +23,12 @@ os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
 import pygame
 import rospy
 from game_msgs.msg import GameUserMsg
+from robotinfo_msgs.srv import (
+    GetUserScore,
+    GetUserScoreResponse,
+    SetGameDifficulty,
+    SetGameDifficultyResponse,
+)
 from std_msgs.msg import Int64, String
 
 # ---------------------------------------------------------------------------
@@ -34,6 +41,11 @@ LANE = AREA.width / 6
 INK = (18, 17, 34)
 PAPER = (255, 235, 205)
 PURPLE = (178, 97, 247)
+PLAYER_SHIRTS = MappingProxyType({
+    1: ((231, 66, 75), (255, 155, 159)),
+    2: (PURPLE, (217, 157, 255)),
+    3: ((60, 142, 245), (145, 197, 255)),
+})
 PINK = (255, 114, 186)
 MINT = (126, 247, 197)
 RED = (255, 112, 124)
@@ -69,6 +81,7 @@ LEVELS = (
     Level(125000, 160000, 60, 2000, 3200, 8000, 1.3, 215, 230, .56, .69),
     Level(160000, 200000, 64, 2400, 3800, 9600, 1.8, 175, 270, .40, .75),
 )
+DIFFICULTY_TIME_SCALE = MappingProxyType({"easy": 1.2, "medium": 1.0, "hard": 0.8})
 INTRO_SECONDS = 2.6
 EXPLOSION_SECONDS = 2.8
 # First unlocked level for each power-up (level indices start at zero).
@@ -133,7 +146,7 @@ def load_image(assets_dir, filename, size):
         return None
 
 
-def pixel_sprite(kind, level=0):
+def pixel_sprite(kind, level=0, player_color=2):
     """Draw original pixel artwork on a small canvas, then scale at runtime."""
     s = pygame.Surface((32, 32), pygame.SRCALPHA)
 
@@ -141,14 +154,15 @@ def pixel_sprite(kind, level=0):
         pygame.draw.rect(s, color, rect)
 
     if kind == "manolo":
+        shirt, highlight = PLAYER_SHIRTS[player_color]
         box(INK, (5, 5, 22, 25))
         box((72, 61, 84), (10, 1, 12, 5))
         box((246, 184, 137), (9, 5, 14, 10))
         box(INK, (12, 8, 2, 2))
         box(INK, (20, 8, 2, 2))
         box((149, 79, 83), (15, 12, 5, 1))
-        box(PURPLE, (5, 15, 22, 10 - level))
-        box((217, 157, 255), (7, 16, 4, 5))
+        box(shirt, (5, 15, 22, 10 - level))
+        box(highlight, (7, 16, 4, 5))
         box((241, 171, 124), (7, 25 - level, 18, level + 1))
         box((244, 184, 137), (2, 17, 4, 8))
         box((244, 184, 137), (26, 17, 4, 8))
@@ -268,21 +282,34 @@ def graduate_sprite():
 class Jugador:
     """Manolo (the player): continuous movement along exactly one active axis."""
 
-    def __init__(self, assets_dir):
+    def __init__(self, assets_dir, color=2):
         self.weight = 70000
         self.maximum = 70000
         self.position = pygame.Vector2(AREA.center)
         self.level = 0
         self.reset_abilities()
         self.rect = pygame.Rect(0, 0, 1, 1)
-        self.images = []
+        self.artwork = []
         for index, config in enumerate(LEVELS):
             side = round(LANE * config.size)
-            self.images.append(
+            self.artwork.append(
                 load_image(assets_dir, "manolo_level%d.png" % (index + 1), (side, side))
-                or load_image(assets_dir, "manolo_phase%d.png" % (index + 1), (side, side))
-                or pygame.transform.scale(pixel_sprite("manolo", index), (side, side)))
+                or load_image(assets_dir, "manolo_phase%d.png" % (index + 1), (side, side)))
+        self.set_color(color)
         self.resize()
+
+    def set_color(self, color):
+        self.images = []
+        for index, artwork in enumerate(self.artwork):
+            if artwork is None:
+                side = round(LANE * LEVELS[index].size)
+                image = pygame.transform.scale(pixel_sprite("manolo", index, color), (side, side))
+            elif color == 2:
+                image = artwork
+            else:
+                image = artwork.copy()
+                image.fill(PLAYER_SHIRTS[color][1], special_flags=pygame.BLEND_RGB_MULT)
+            self.images.append(image)
 
     def resize(self):
         side = round(LANE * LEVELS[self.level].size)
@@ -441,6 +468,15 @@ class GameNode:
         self.pending_keys = []
         self.keys_lock = threading.Lock()  # callbacks run on rospy threads
         self.score = 0
+        self.state_lock = threading.Lock()
+        self.phase = None
+        self.difficulty = "medium"
+        self.completed_scores = {}
+        self.player_color = 2
+        self.next_color_check = 0.0
+        rospy.set_param('~user_name', '')
+        if not rospy.has_param('~change_player_color'):
+            rospy.set_param('~change_player_color', self.player_color)
 
         # Game state (Pygame objects are created in welcome_phase).
         self.rng = random.Random(seed)
@@ -464,6 +500,10 @@ class GameNode:
         self.user_sub = rospy.Subscriber('/user_information', GameUserMsg, self.user_callback)
         self.key_sub = rospy.Subscriber('/keyboard_control', String, self.key_callback)
         self.result_pub = rospy.Publisher('/result_information', Int64, queue_size=1, latch=True)
+        self.difficulty_service = rospy.Service(
+            '/difficulty', SetGameDifficulty, self.set_difficulty
+        )
+        self.score_service = rospy.Service('/user_score', GetUserScore, self.get_user_score)
         if self.assets_dir is None:
             rospy.loginfo("No assets/ folder found: using the built-in pixel art.")
         else:
@@ -471,8 +511,28 @@ class GameNode:
         rospy.loginfo("game_node started, waiting for user information.")
 
     # ------------------------------------------------------------------ ROS I/O
+    def set_phase(self, phase):
+        with self.state_lock:
+            self.phase = phase
+        rospy.set_param('~screen_param', phase)
+
+    def set_difficulty(self, request):
+        difficulty = request.change_difficulty
+        with self.state_lock:
+            if self.phase != "phase1" or difficulty not in DIFFICULTY_TIME_SCALE:
+                return SetGameDifficultyResponse(success=False)
+            self.difficulty = difficulty
+        rospy.loginfo("Difficulty set to %s.", difficulty)
+        return SetGameDifficultyResponse(success=True)
+
+    def get_user_score(self, request):
+        with self.state_lock:
+            percentage = self.completed_scores.get(request.username, 0)
+        return GetUserScoreResponse(score=percentage)
+
     def user_callback(self, msg):
         self.user = msg
+        rospy.set_param('~user_name', msg.name)
         rospy.loginfo("User information received: %s (%s), age %d", msg.name, msg.username, msg.age)
 
     def key_callback(self, msg):
@@ -606,7 +666,7 @@ class GameNode:
 
     def reset(self):
         """Start a new campaign; only the session record survives a restart."""
-        self.player = Jugador(self.assets_dir)
+        self.player = Jugador(self.assets_dir, self.player_color)
         self.lives = 3
         self.elapsed = 0.0
         self.bonus_used = False
@@ -632,7 +692,7 @@ class GameNode:
         self.shield_in = self.rng.uniform(14, 20)
         self.magnet_in = self.rng.uniform(4, 6) if index >= MAGNET_LEVEL else 0.0
         self.party_in = self.rng.uniform(12, 15) if index >= PARTY_LEVEL else 0.0
-        self.remaining = self.config.seconds
+        self.remaining = self.config.seconds * DIFFICULTY_TIME_SCALE[self.difficulty]
         awarded = index == 1 and not self.bonus_used
         if awarded:
             self.remaining += 8
@@ -1067,8 +1127,19 @@ class GameNode:
         self.text("Closing automatically in %d s" % math.ceil(seconds_left),
                   (640, 639), 18, MUTED, True)
 
+    def update_player_color(self):
+        now = time.monotonic()
+        if now < self.next_color_check:
+            return
+        self.next_color_check = now + 0.25
+        color = rospy.get_param('~change_player_color', 2)
+        if type(color) is int and color in PLAYER_SHIRTS and color != self.player_color:
+            self.player.set_color(color)
+            self.player_color = color
+
     def draw_game(self):
         """Draw the arena, food, Manolo, HUD and the overlays of the current state."""
+        self.update_player_color()
         self.screen.blit(self.background, (0, 0))
         if not self.custom_background:
             self.text("NEON BURGERS", (193, 116), 25, PINK, True)
@@ -1173,6 +1244,7 @@ class GameNode:
         self.init_display()
         self.reset()
         self.state = "welcome"
+        self.set_phase("phase1")
         greeted = False
         while not rospy.is_shutdown():
             commands = self.window_events() + self.take_commands()
@@ -1182,6 +1254,7 @@ class GameNode:
                 rospy.loginfo("Hello %s (%s)! Press any key to start.",
                               self.user.name, self.user.username)
             if 'QUIT' in commands:
+                self.set_phase("phase3")
                 rospy.loginfo("QUIT received on the welcome screen.")
                 self.finish("quit")
                 return
@@ -1189,6 +1262,7 @@ class GameNode:
                 break
             self.draw_welcome()
             self.present()
+        self.set_phase("phase2")
         self.reset()  # fresh campaign and timers once the player is ready
 
     def game_phase(self):
@@ -1210,8 +1284,15 @@ class GameNode:
 
     def final_phase(self):
         """Phase 3: compute and publish the score, then show the end screen."""
+        self.set_phase("phase3")
         rospy.loginfo("Final phase reached, calculating score.")
         self.score = int(self.player.maximum)  # peak weight, in grams
+        start = LEVELS[0].start
+        target = LEVELS[-1].target
+        percentage = round(100 * (self.score - start) / (target - start))
+        if self.user is not None:
+            with self.state_lock:
+                self.completed_scores[self.user.username] = max(0, min(100, percentage))
         self.result_pub.publish(Int64(data=self.score))
         rospy.loginfo("Run ended (%s). Peak weight %s kg -> final score %d published on "
                       "/result_information.", self.reason or "unknown",

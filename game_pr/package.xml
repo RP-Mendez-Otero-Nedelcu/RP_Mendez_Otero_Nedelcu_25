@@ -10,4 +10,5 @@
   <depend>rospy</depend>
   <depend>std_msgs</depend>
   <depend>game_msgs</depend>
+  <depend>robotinfo_msgs</depend>
 </package>

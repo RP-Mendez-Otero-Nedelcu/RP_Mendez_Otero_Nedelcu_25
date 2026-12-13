@@ -1,13 +1,170 @@
 # Food Court — Manolo's Big Bite
 
-A top-down retro arcade game built with Python and Pygame for Robot Programming.
-Team surnames: **Méndez, Otero and Nedelcu**.
+Food Court is a four-level Pygame arcade game for Robot Programming. This branch
+contains the ROS1 game, the ROS2 listener and the custom interfaces for the
+source-built bridge. Team surnames: Méndez, Otero and Nedelcu.
 
-Complete four levels, from 70 kg to at least 200 kg, with three shared lives.
-Collect burgers and pizza, avoid vegetables, and use timed power-ups. Manolo
-becomes larger and slower as the level increases.
+## Requirements
 
-## Install and run
+- Ubuntu 20.04 with ROS Noetic, ROS2 Foxy, Catkin, colcon and a graphical display.
+- Python 3 and Pygame 2.6.1 for the ROS1 game.
+- Git and xterm. The launcher opens separate xterm windows for the profile and
+  keyboard nodes.
+- The Foxy rosbag2 tools and the packaged bridge for the standard topic.
+
+```bash
+sudo apt install git xterm python3-pip python3-colcon-common-extensions   ros-foxy-rosbag2 ros-foxy-ros1-bridge ros-foxy-rosidl-default-generators
+python3 -m pip install --user pygame==2.6.1
+```
+
+If you are already in a root shell, omit `sudo` and install Pygame as the same
+user that runs the game.
+
+## Build and launch ROS1
+
+Clone the `ROS` branch into a dedicated Catkin workspace. Use the actual GitHub
+repository URL when prompted.
+
+```bash
+mkdir -p ~/foodcourt_ros1_ws/src
+read -r -p 'GitHub repository URL: ' repository_url
+git clone --branch ROS "$repository_url" ~/foodcourt_ros1_ws/src/foodcourt
+
+source /opt/ros/noetic/setup.bash
+cd ~/foodcourt_ros1_ws
+catkin_make
+source devel/setup.bash
+roslaunch robot_info robot_info.launch
+```
+
+Type a full name, username and age in **Food Court - Player Profile**. When the
+greeting appears, focus **Food Court - Keyboard Controls** and press Enter to
+start. Use the arrow keys to move, Space to dash, P to pause, R to restart and Q
+to finish the run. The launch terminal shows the raw result and the percentage.
+Press Ctrl+C in the launch terminal to stop the session.
+
+For a manual run, source Noetic and `~/foodcourt_ros1_ws/devel/setup.bash` in
+every terminal. Run `roscore`, then run each node in its own terminal:
+
+```bash
+rosrun game_pr result_game_node.py
+rosrun game_pr game_node.py
+rosrun game_pr info_user_node.py
+rosrun game_pr control_node.py
+```
+
+### ROS interface overview
+
+| Interface | Type | Flow |
+| --- | --- | --- |
+| `/user_information` | `game_msgs/GameUserMsg` | Profile node → game and result nodes. The extra also forwards it to ROS2. |
+| `/keyboard_control` | `std_msgs/String` | Control node → game node and, via the bridge, ROS2 listener. |
+| `/result_information` | `std_msgs/Int64` | Game node → result node. The value is peak weight in grams. |
+| `/difficulty` | `robotinfo_msgs/SetGameDifficulty` | Game node serves requests on the welcome screen. |
+| `/user_score` | `robotinfo_msgs/GetUserScore` | Result node requests the user's final campaign percentage. |
+
+In a second Noetic terminal, use these commands while the game is on the
+welcome screen:
+
+```bash
+source /opt/ros/noetic/setup.bash
+source ~/foodcourt_ros1_ws/devel/setup.bash
+rosservice call /difficulty "change_difficulty: 'easy'"
+rosparam get /game_node/user_name
+rosparam get /game_node/screen_param
+rosparam set /game_node/change_player_color 1
+```
+
+Difficulty scales the base level timer: easy is 120%, medium is 100% and hard
+is 80%. Requests during the game or on the final screen return `success: False`.
+The private parameters report the full player name and `phase1`, `phase2` or
+`phase3`. Color values 1, 2 and 3 select red, purple and blue. Campaign progress
+is 0% at 70 kg, 100% at 200 kg, and rounded to the nearest integer in between.
+
+## Build and run the ROS2 listener
+
+Use a fresh terminal to build the ROS2 packages. The Catkin workspace excludes
+the repository's `ros2` subtree from its ROS1 build.
+
+```bash
+source /opt/ros/foxy/setup.bash
+repo="$HOME/foodcourt_ros1_ws/src/foodcourt"
+mkdir -p ~/foodcourt_ros2_ws
+cd ~/foodcourt_ros2_ws
+colcon build --base-paths "$repo/ros2/robot_info2" "$repo/ros2/robot_info_msgs"
+source install/setup.bash
+ros2 run robot_info2 robot_info2_node
+```
+
+For the packaged bridge, open another terminal while the ROS1 game and ROS2
+listener are up:
+
+```bash
+source /opt/ros/noetic/setup.bash
+source /opt/ros/foxy/setup.bash
+ros2 run ros1_bridge dynamic_bridge
+```
+
+Focus the keyboard window and send some arrow-key commands. The ROS2 listener
+should log each command. To capture the required topic, open another terminal:
+
+```bash
+source /opt/ros/foxy/setup.bash
+cd ~/foodcourt_ros2_ws
+ros2 bag record -o robot_info2.bag /keyboard_control
+```
+
+Send several commands, stop the recorder with Ctrl+C and run
+`ros2 bag info robot_info2.bag`. Check that the topic is `/keyboard_control`
+with a positive message count. Include the whole `robot_info2.bag` directory in
+the submission.
+
+## Extra: bridge the custom message and services
+
+Build the Foxy bridge from source after building both interface workspaces.
+Use a fresh terminal and keep the bridge source outside the coursework repo.
+
+```bash
+mkdir -p ~/foodcourt_bridge_ws/src
+cd ~/foodcourt_bridge_ws
+git clone --depth 1 --branch release/foxy/ros1_bridge/0.9.7-1   https://github.com/ros2-gbp/ros1_bridge-release.git src/ros1_bridge
+
+source /opt/ros/noetic/setup.bash
+source ~/foodcourt_ros1_ws/devel/setup.bash
+source /opt/ros/foxy/setup.bash
+source ~/foodcourt_ros2_ws/install/local_setup.bash
+CMAKE_BUILD_PARALLEL_LEVEL=2 colcon build --packages-select ros1_bridge
+source install/local_setup.bash
+ros2 run ros1_bridge dynamic_bridge --print-pairs
+```
+
+Look for `GameUserMsg`, `GetUserScore` and `SetGameDifficulty` in the printed
+pairs. Stop the packaged bridge with Ctrl+C and run the source-built version
+from the bridge terminal using `ros2 run ros1_bridge dynamic_bridge`. For the
+extra, perform the remaining checks with this source-built bridge running.
+
+In a Foxy terminal with `~/foodcourt_ros2_ws/install/setup.bash` sourced, start
+the following listener before entering the profile in the game's profile
+window:
+
+```bash
+ros2 topic echo /user_information robot_info_msgs/msg/GameUserMsg
+```
+
+Use a second Foxy terminal with the same workspace sourced to change difficulty
+from the welcome screen. After starting and ending the run, query the result
+using the username entered in the profile window (replace `tester` below).
+
+```bash
+ros2 service call /difficulty robot_info_msgs/srv/SetGameDifficulty "{change_difficulty: easy}"
+ros2 service call /user_score robot_info_msgs/srv/GetUserScore "{username: tester}"
+```
+
+The difficulty call should report `success: true`; the score call should return
+an integer percentage that matches the ROS1 result node.
+
+## Standalone game
+
 
 Requirements: **Python 3.10+**, **Pygame 2.6.1**, and a display that can show a
 1280 × 720 window. No account, network connection or audio device is needed to play.
@@ -32,7 +189,7 @@ python -m pip download -r requirements.txt -d wheels
 python -m pip install --no-index --find-links wheels -r requirements.txt
 ```
 
-## Controls
+### Standalone controls
 
 | Key | Action |
 |---|---|
@@ -47,7 +204,7 @@ python -m pip install --no-index --find-links wheels -r requirements.txt
 The most recently pressed arrow wins; diagonals are disabled. Losing window focus
 pauses the game and clears held keys. Press P to resume.
 
-## Levels, scoring and lives
+### Levels, scoring and lives
 
 | Level | Starting weight | Goal | Minimum weight | Base time | Burger/pizza | Vegetable | Golden burger |
 |---|---:|---:|---:|---:|---:|---:|---:|
@@ -72,7 +229,7 @@ pauses the game and clears held keys. Press P to resume.
 - Timeout is checked before that frame's collisions. A life loss or level change
   immediately stops the remaining collisions.
 
-## Difficulty
+### Difficulty
 
 | Level | Hitbox | Player speed | Food speed | Spawn interval | Vegetable chance |
 |---|---|---:|---:|---:|---:|
@@ -85,7 +242,7 @@ Each level has its own player size and speed, regardless of weight fluctuations.
 The final ten seconds add a pulsing red border, large countdown and a 25% shorter
 normal spawn interval. Settings are defined in `LEVELS` in `game.py`.
 
-## Arcade features
+### Arcade features
 
 - **Golden burger:** appears every 10–15 seconds, travels at 1.5× normal speed and
   has a flashing halo.
@@ -111,7 +268,7 @@ normal spawn interval. Settings are defined in `LEVELS` in `game.py`.
 - Abilities, timers and spawn schedules pause with P and reset on checkpoints,
   life loss or campaign restart.
 
-## Screens and animations
+### Screens and animations
 
 The welcome screen waits for a key. A 2.6-second food avalanche on a red/orange
 background introduces each level and retry, displaying its goal, timer and lives.
@@ -119,7 +276,7 @@ After Level 4, Manolo inflates and bursts into cartoon particles for 2.8 seconds
 then graduates in Robotics with a gown, purple stole, cap and diploma. End screens
 show results and restart/exit controls. Animations consume no gameplay time.
 
-## Arena and optional artwork
+### Arena and optional artwork
 
 Fixed window: **1280 × 720**, capped at **60 FPS** using `pygame.time.Clock()`.
 The logical 6 × 6 arena occupies **x=430..850, y=150..570**, with 70 px lanes.
@@ -163,7 +320,7 @@ Food sprites are scaled to 34 × 34 px; player sprites match the current hitbox.
 Use square images with minimal transparent padding so artwork matches collisions.
 Credit and license any replacement artwork appropriately.
 
-## Code and verification
+### Code and verification
 
 - `Jugador`: movement, size, weight and abilities.
 - `Comida`: automatic lane travel and optional attraction.
@@ -184,25 +341,3 @@ The supplied **46 tests** cover the campaign, checkpoints, lives, rewards, combo
 collisions, movement, screens, dash, shield, waves, magnet, party pizza and combined
 power-ups. Screenshot examples include `preview.png`, `preview_magnet.png`,
 `preview_party.png` and `preview_graduation.png`.
-
-## Robot Programming submission
-
-Repository: `RP_Mendez_Otero_Nedelcu_25`. Required branches: **Game** and **ROS**.
-`game.py` and the playable project are available in **Game**. The assignment asks
-for a ROS branch; this submission does not implement a ROS application.
-
-The game implements the assignment's welcome screen, keyboard controls, moving
-obstacles, collision consequences, scoring/HUD, end screens, increasing difficulty,
-purple player and fixed screen size. This README documents installation and play.
-
-The group must also:
-
-1. Register all three members in Aula Global.
-2. Give teammates and the professor (`sdie@ing.uc3m.es`) repository access.
-3. Upload the gameplay recording to Aula Global in MP4 or a similar format.
-
-The recording is supplied separately as **demo.mov**, approximately 2 minutes and
-31 seconds, showing gameplay and victory. Videos are excluded from this code
-repository. `animations.mp4`, if used separately, is a preview of test scenes.
-The assignment states that the game must work before class on **16 October**;
-its required repository suffix `_25` is retained as written in the assignment.

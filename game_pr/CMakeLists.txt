@@ -5,10 +5,11 @@ find_package(catkin REQUIRED COMPONENTS
   rospy
   std_msgs
   game_msgs
+  robotinfo_msgs
 )
 
 catkin_package(
-  CATKIN_DEPENDS rospy std_msgs game_msgs
+  CATKIN_DEPENDS rospy std_msgs game_msgs robotinfo_msgs
 )
 
 catkin_install_python(PROGRAMS

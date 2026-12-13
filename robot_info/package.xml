@@ -1,0 +1,12 @@
+<?xml version="1.0"?>
+<package format="2">
+  <name>robot_info</name>
+  <version>0.1.0</version>
+  <description>ROS1 launcher for the four Food Court nodes.</description>
+  <maintainer email="mendezlopez2006@gmail.com">Game Team</maintainer>
+  <license>MIT</license>
+  <buildtool_depend>catkin</buildtool_depend>
+  <exec_depend>game_pr</exec_depend>
+  <exec_depend>roslaunch</exec_depend>
+  <exec_depend>xterm</exec_depend>
+</package>

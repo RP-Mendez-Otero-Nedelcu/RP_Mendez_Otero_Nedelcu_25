@@ -1,0 +1,9 @@
+<launch>
+  <node pkg="game_pr" type="result_game_node.py" name="result_game_node" output="screen" />
+  <node pkg="game_pr" type="game_node.py" name="game_node" output="screen" />
+  <!-- These nodes need a terminal for profile input and keyboard events. -->
+  <node pkg="game_pr" type="info_user_node.py" name="info_user_node"
+        launch-prefix="xterm -T 'Food Court - Player Profile' -e" />
+  <node pkg="game_pr" type="control_node.py" name="control_node"
+        launch-prefix="xterm -T 'Food Court - Keyboard Controls' -e" />
+</launch>

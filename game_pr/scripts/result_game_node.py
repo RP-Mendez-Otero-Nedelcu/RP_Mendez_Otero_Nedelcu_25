@@ -3,6 +3,7 @@
 
 import rospy
 from game_msgs.msg import GameUserMsg
+from robotinfo_msgs.srv import GetUserScore
 from std_msgs.msg import Int64
 
 
@@ -14,6 +15,7 @@ class ResultGameNode:
         self.user = None
         self.score = None
         self.summary_shown = False
+        self.user_score = rospy.ServiceProxy('/user_score', GetUserScore)
         self.user_sub = rospy.Subscriber('/user_information', GameUserMsg, self.user_callback)
         self.result_sub = rospy.Subscriber('/result_information', Int64, self.result_callback)
         rospy.loginfo("result_game_node started, waiting for user data and final score.")
@@ -35,6 +37,12 @@ class ResultGameNode:
         text = "GAME OVER - Player: %s | Final score: %d" % (self.user.username, self.score)
         rospy.loginfo(text)
         print("\n" + "=" * len(text) + "\n" + text + "\n" + "=" * len(text))
+        try:
+            response = self.user_score(self.user.username)
+        except rospy.ServiceException as error:
+            rospy.logwarn("Could not retrieve the percentage score: %s", error)
+            return
+        rospy.loginfo("Percentage score for %s: %d%%", self.user.username, response.score)
 
     def run(self):
         rospy.spin()
